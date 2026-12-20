@@ -564,7 +564,11 @@ main:has(#desk-panel[data-view=mainComp]:not([hidden])) .app-header {display:non
   .android-dialog button {min-height:40px}
 }
 @media (max-height:520px) and (orientation:landscape) {
-  main {height:100dvh;min-height:265px;-webkit-text-size-adjust:100%}
+  main {height:100dvh;min-height:265px;-webkit-text-size-adjust:100%;
+    padding-left:max(0px,env(safe-area-inset-left) - var(--browser-inset,0px));
+    padding-right:max(0px,env(safe-area-inset-right) - var(--browser-inset,0px))}
+  .app-header .connection[aria-expanded] {position:relative}
+  .app-header .connection[aria-expanded]::after {content:"";position:absolute;right:3px;bottom:3px;width:8px;height:8px;background:var(--signal);border-radius:50%;box-shadow:0 0 0 1px #111}
   .app-header {min-height:44px;grid-template-columns:36px 38px 12% 1fr 70px 36px 74px}
   .app-header .buses {grid-area:1/4}
   .app-header button,.app-header .fx-mute {font-size:13px;padding:2px}
@@ -636,7 +640,7 @@ main:has(#desk-panel[data-view=mainComp]:not([hidden])) .app-header {display:non
       <div class="console-scroll"><div class="banks"><div class="bank" id="inputs"></div><div class="bank" id="outputs"></div></div></div>
     </section>
     <section id="desk-panel" hidden></section>
-    <footer class="connection-bar">
+    <footer id="connection-bar" class="connection-bar">
       <p id="status" role="status">Chưa kết nối</p>
       <button id="disconnect" disabled>Ngắt kết nối</button>
       <button id="meter-toggle" disabled>Bật meter BLE</button>
@@ -768,7 +772,7 @@ function addStrip(bank, name, id) {
     strip.edited = true;
     value.textContent = typeof displayFaderLevel === 'function' ? displayFaderLevel(selected) : selected + ' / 255';
     current.levels.set(key, { name: field === 'level' ? name : name + ' → ' + mixBus.selectedOptions[0].text,
-      id, target, field, expected: selected, before: strip.level });
+      id, target, field, expected: selected, before: strip.level, format: displayFaderLevel });
     clearTimeout(current.levelReadTimer);
     current.levelReadTimer = undefined;
     refreshControls();
@@ -804,8 +808,36 @@ addStrip('outputs', 'Monitor 2', 11);
 addStrip('outputs', 'FX 1', 12);
 addStrip('outputs', 'FX 2', 13);
 
+const phoneLandscape = matchMedia('(max-height:520px) and (orientation:landscape)');
+const connectionBar = byId('connection-bar');
+let showConnectionBar = false;
+function updateConnectionBar() {
+  const connected = Boolean(session?.ready);
+  const compact = connected && session.readback && phoneLandscape.matches && !byId('console').hidden;
+  if (!compact) showConnectionBar = false;
+  connectionBar.hidden = compact && !showConnectionBar;
+  if (connectionBar.hidden) byId('help').open = false;
+  if (connected) connectButton.disabled = !compact;
+  connectButton.title = compact ? (showConnectionBar ? 'Ẩn thanh Bluetooth' : 'Hiện thanh Bluetooth')
+    : connected ? 'Đã kết nối FLOW 8' : 'Kết nối FLOW 8';
+  connectButton.setAttribute('aria-label', connectButton.title);
+  if (compact) connectButton.setAttribute('aria-expanded', String(showConnectionBar));
+  else connectButton.removeAttribute('aria-expanded');
+}
+connectButton.setAttribute('aria-controls', connectionBar.id);
+phoneLandscape.addEventListener('change', updateConnectionBar);
+function updateScreenMargins() {
+  // Some iOS browsers have already inset the web view on both sides.
+  const gap = Math.max(screen.width, screen.height) - innerWidth;
+  const inset = gap > 0 && gap <= 140 && navigator.maxTouchPoints > 0 ? gap / 2 : 0;
+  document.documentElement.style.setProperty('--browser-inset', inset + 'px');
+}
+window.addEventListener('resize', updateScreenMargins);
+updateScreenMargins();
+
 function refreshControls() {
   const current = session;
+  updateConnectionBar();
   const ready = Boolean(current?.ready && !current.busy && !current.readTimer && !current.levels.size);
   const fadersReady = Boolean(current?.ready && (current.readback || !current.readTimer));
   readBleButton.disabled = !ready;
@@ -1401,6 +1433,11 @@ fxMute.addEventListener('click', async event => {
   if (changed) void requestBleState();
 });
 connectButton.addEventListener('click', () => {
+  if (session?.ready && phoneLandscape.matches && session.readback) {
+    showConnectionBar = !showConnectionBar;
+    updateConnectionBar();
+    return;
+  }
   if (session) return;
 
   void connect();
@@ -1586,6 +1623,7 @@ function showDesk(next, id) {
   if (next === 'channel' && id !== undefined) selectedChannel = id;
   consolePanel.hidden = next !== 'mixer';
   panel.hidden = next === 'mixer';
+  updateConnectionBar();
   for (const button of nav.querySelectorAll('button')) {
     button.setAttribute('aria-pressed', String(button.dataset.view === view));
   }
@@ -3404,8 +3442,13 @@ function readStorage(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; }
   catch { return fallback; }
 }
-const preferences = { decibel: false, fullEq: true, mute: true, finer: false, rotary: 'diagonal',
+const preferences = { fullEq: true, mute: true, finer: false, rotary: 'diagonal',
   mixerLink: false, awake: false, ...readStorage(PREF_KEY, {}) };
+// Old versions stored the numeric default even when the user never chose it.
+if (!preferences.levelUnitsVersion) {
+  preferences.decibel = true;
+  preferences.levelUnitsVersion = 1;
+}
 
 async function syncWakeLock() {
   if (!navigator.wakeLock) return;
@@ -3442,7 +3485,7 @@ function flowLevelDb(value) {
 function displayFaderLevel(value) {
   if (!preferences.decibel) return value + ' / 255';
   const db = flowLevelDb(value);
-  return db <= -144 ? '−∞ dB' : db.toFixed(1) + ' dB';
+  return db <= -144 ? '−∞ dB' : (Math.abs(db) < .05 ? 0 : db).toFixed(1) + ' dB';
 }
 
 function observeMixerBus(current, bus) {
