@@ -611,6 +611,7 @@ main:has(#desk-panel[data-view=mainComp]:not([hidden])) .app-header {display:non
   
   
   
+  <link rel="manifest" href="./flow8.webmanifest">
 </head>
 <body>
   <noscript>Hãy mở tệp bằng trình duyệt có JavaScript và Web Bluetooth thay vì trình xem trước.</noscript>
@@ -1448,7 +1449,7 @@ if (typeof navigator.bluetooth?.requestDevice !== 'function') {
   const appleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
     (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
   status.textContent = appleMobile
-    ? 'Cần trình duyệt iOS hỗ trợ Web Bluetooth và mở tệp HTML cục bộ. Safari không hỗ trợ kết nối này.'
+    ? 'Hãy mở liên kết này trong Bluefy trên iPhone hoặc iPad để kết nối Bluetooth.'
     : !window.isSecureContext ? 'Trình duyệt đang chặn Bluetooth ở vị trí này. Mở tệp đã tải bằng Chrome thay vì trình xem trước.'
     : 'Thiếu Web Bluetooth. Hãy mở bằng Chrome trên Android, Windows hoặc macOS.';
   connectButton.title=status.textContent;
@@ -3152,6 +3153,61 @@ menuTitle.className = 'setup-menu-title';
 const closeMenu = commandButton(menuTitle, '', () => { byId('app-menu').open = false; }, false);
 closeMenu.setAttribute('aria-label', 'Đóng menu');
 closeMenu.innerHTML = '<img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAMAAAD04JH5AAAAGFBMVEX///////////////////////8AAAD////Zjqp5AAAAB3RSTlOiof0Cn14An8o5JAAAAmZJREFUeNrVm9tywjAMRJcG1v//x6UUKAHbsWRLO+WJYcbaQ+KLJEvg/XM5b0z7bOfL4yse+l/llEawncrXZQ9w1S9pBFf98iTAn34WwU3/SYAX/RyCu/6DAK/6GQRP/TsBdvrxBC/6vwTY60cT7PRvBHjTjyV40/8hwLmUNIIP/VLOqPwYRVCVAtMI6kJgFkFDBkwiaImAOQRNCTCFoC0AZhB0zIMJBD3jYDxB1zQYTtA3DEYTHJgFgwmOjIKxBIcmwVCCY4NgJMGAOTCQYMQYGEcwZAoMIxgzBEYRDJoBgwhGjYAxBMMmwBCCcQNgBIFhOBhAYBkMricwDQWXE9gGgqsJjMPAxQTWQeBaAvMQrDVnR8bSP+R4ZFj5Sj2TBgsnlWvSYt2y8i1bLFvYzm0Dq7Y278aJRZure+PGmuPFf3SNARwJTBydgwB9iRnnYRSgJzLlvAwDtGXm3LdxgJbQpPtoAKhLzTrQFgBu+BSbdeBNALVnMBvC2AAGCKwhlBHgkMAcRFoBDgjsQawZoEvgCOPtAB0CTxrBAdAkcCVSPAANAl8ixwVQJXCmsv4ngPoVqCehehmqNyL1Vqw+jNTHsdohqfl/mS6Z2ilVu+XqwEQdmqmDU3V4rk5QqFM06iSVOk2nTlSqU7XqZLU6Xa++sFBf2agvrdTXduqLS/XVrfryWn19ry5gUJdwqItY1GU86kImdSmXuphNXc6nLmhUl3Sqi1rVZb3qwmZ1abe6uF1d3q9ucFC3eKibXNRtPupGJ3mrV2qzGyrNbvJ2P3nDo77lU9/0qm/71Tc+61u/9c3vuvb/byQqgOazXR+rAAAAAElFTkSuQmCC" alt="">';
+function setupPhoneFullscreen() {
+  const root = document.documentElement;
+  const installed = matchMedia('(display-mode: fullscreen), (display-mode: standalone)');
+  const mobile = () => navigator.maxTouchPoints > 0 && Math.min(screen.width, screen.height) <= 600;
+  const active = () => Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+  const request = root.requestFullscreen || root.webkitRequestFullscreen;
+  const exit = document.exitFullscreen || document.webkitExitFullscreen;
+  if (!request || !exit || (document.fullscreenEnabled ?? document.webkitFullscreenEnabled) === false) return;
+  let attempted = false;
+  const button = commandButton(nav, '', () => {
+    byId('app-menu').open = false;
+    attempted = true;
+    void toggle(true);
+  }, false);
+  function sync() {
+    button.hidden = !mobile() || (installed.matches && !active());
+    button.textContent = active() ? 'THOÁT TOÀN MÀN HÌNH' : 'TOÀN MÀN HÌNH';
+  }
+  async function toggle(manual) {
+    try {
+      if (active()) {
+        if (manual) await exit.call(document);
+      } else if (!installed.matches) {
+        await request.call(root);
+      }
+    } catch {
+      if (manual) {
+        showConnectionBar = true;
+        updateConnectionBar();
+        notice.textContent = 'Hãy bật chế độ toàn màn hình trong menu trình duyệt.';
+      }
+    }
+    sync();
+  }
+  sync();
+  document.addEventListener('fullscreenchange', sync);
+  document.addEventListener('webkitfullscreenchange', sync);
+  window.addEventListener('resize', sync);
+  if (!mobile() || installed.matches || active()) return;
+  // Never take activation from the BLE chooser, an export, or a slider drag.
+  document.addEventListener('click', event => {
+    if (attempted || !event.isTrusted || !mobile() || installed.matches || active()) return;
+    if (event.target.closest('#connect, input, select, a, dialog, #desk-nav, #desk-panel, .connection-bar')) return;
+    if (navigator.userActivation?.isActive === false) return;
+    attempted = true;
+    void toggle(false);
+  });
+  navigator.permissions?.query({name:'fullscreen', allowWithoutGesture:true}).then(permission => {
+    if (permission.state === 'granted' && !attempted && !active() && !installed.matches) {
+      attempted = true;
+      void toggle(false);
+    }
+  }).catch(() => {});
+}
+setupPhoneFullscreen();
 for (const [id, text] of views) {
   const button = commandButton(nav, text, () => showDesk(id), false);
   button.dataset.view = id;
